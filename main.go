@@ -20,7 +20,7 @@ import (
 // The unified app ships with its content and frontend assets. It can therefore
 // run as a single binary without a separate frontend build or container.
 //
-//go:embed books.tsv frontpage_categories.json templates static content/synopsis
+//go:embed books.tsv frontpage_categories.json templates static/assets
 var siteFiles embed.FS
 
 const pageSize = 9
@@ -130,10 +130,10 @@ func main() {
 			return strings.ReplaceAll(strings.ToLower(value), "_", " ")
 		},
 		"coverSmall": func(slug string) string {
-			return "https://otero-ediciones.s3.amazonaws.com/tapas/small/" + url.PathEscape(slug) + "-tapa.jpg"
+			return "/tapas/small/" + url.PathEscape(slug) + "-tapa.jpg"
 		},
 		"coverOriginal": func(slug string) string {
-			return "https://otero-ediciones.s3.amazonaws.com/tapas/originals/" + url.PathEscape(slug) + "-tapa.jpg"
+			return "/tapas/originals/" + url.PathEscape(slug) + "-tapa.jpg"
 		},
 		"synopsisURL": localSynopsisURL,
 		"selected": func(query url.Values, key, option string) bool {
@@ -178,6 +178,12 @@ func main() {
 		}
 		w.Header().Set("Cache-Control", cacheControl)
 		assetHandler.ServeHTTP(w, r)
+	}))
+	tapasHandler := http.StripPrefix("/tapas/", http.FileServer(http.Dir("static/tapas")))
+	mux.Handle("/tapas/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cacheControl := "public, max-age=2592000"
+		w.Header().Set("Cache-Control", cacheControl)
+		tapasHandler.ServeHTTP(w, r)
 	}))
 	mux.HandleFunc("/healthz", healthHandler)
 	mux.HandleFunc("/", store.homeHandler(templates))
@@ -424,16 +430,12 @@ func localSynopsisURL(slug string) string {
 }
 
 func synopsisFilePath(slug string) string {
-	return "content/synopsis/" + slug + ".txt"
+	return "static/sinopsis/" + slug + ".txt"
 }
 
 func (s Store) synopsisExists(slug string) bool {
-	file, err := siteFiles.Open(synopsisFilePath(slug))
-	if err != nil {
-		return false
-	}
-	file.Close()
-	return true
+	_, err := os.Stat(synopsisFilePath(slug))
+	return err == nil
 }
 
 func (s Store) synopsisHandler(w http.ResponseWriter, r *http.Request, slug string) {
@@ -441,7 +443,7 @@ func (s Store) synopsisHandler(w http.ResponseWriter, r *http.Request, slug stri
 		http.NotFound(w, r)
 		return
 	}
-	file, err := siteFiles.Open(synopsisFilePath(slug))
+	file, err := os.Open(synopsisFilePath(slug))
 	if err != nil {
 		http.NotFound(w, r)
 		return
@@ -482,7 +484,7 @@ func (s Store) homeJSONHandler(w http.ResponseWriter, r *http.Request) {
 		for _, book := range row.Books {
 			books = append(books, map[string]string{
 				"titulo": book.Titulo, "simplified_name": book.SimplifiedName,
-				"tapa_small": "https://otero-ediciones.s3.amazonaws.com/tapas/small/" + url.PathEscape(book.SimplifiedName) + "-tapa.jpg",
+				"tapa_small": "/tapas/small/" + url.PathEscape(book.SimplifiedName) + "-tapa.jpg",
 			})
 		}
 		rows = append(rows, map[string]any{"titulo": row.Titulo, "book_responses": books})
@@ -496,7 +498,7 @@ func (s Store) catalogJSONHandler(w http.ResponseWriter, r *http.Request) {
 	for _, book := range result.Books {
 		responses = append(responses, map[string]string{
 			"titulo": book.Titulo, "simplified_name": book.SimplifiedName,
-			"tapa_small": "https://otero-ediciones.s3.amazonaws.com/tapas/small/" + url.PathEscape(book.SimplifiedName) + "-tapa.jpg",
+			"tapa_small": "/tapas/small/" + url.PathEscape(book.SimplifiedName) + "-tapa.jpg",
 		})
 	}
 	writeJSON(w, responses)
@@ -510,7 +512,7 @@ func (s Store) bookJSONHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response := map[string]string{
-		"titulo": book.Titulo, "tapa_original_url": "https://otero-ediciones.s3.amazonaws.com/tapas/originals/" + url.PathEscape(slug) + "-tapa.jpg",
+		"titulo": book.Titulo, "tapa_original_url": "/tapas/originals/" + url.PathEscape(slug) + "-tapa.jpg",
 		"autor": book.Autor, "ilustraciones": book.Ilustraciones, "materia": book.Materia,
 		"nivel_educativo": book.NivelEducativo, "genero": book.Genero, "guia_didactica": book.FichaDidactica,
 		"tamano": book.Tamano, "paginas": book.Paginas, "isbn": book.ISBN, "deposito_legal": book.DepositoLegal,

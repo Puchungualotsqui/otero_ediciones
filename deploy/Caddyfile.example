@@ -1,4 +1,8 @@
 # Add this site block to the existing Caddyfile without removing the other app.
 oteroediciones.com, www.oteroediciones.com {
+    handle /tapas/* {
+        root * /opt/oteroediciones/static
+        file_server
+    }
     reverse_proxy 127.0.0.1:8091
 }

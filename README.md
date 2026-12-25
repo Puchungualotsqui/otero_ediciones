@@ -44,9 +44,9 @@ Search is handled in the shared Go data layer. It is case-insensitive, ignores S
 
 ## Content and media strategy
 
-Book synopsis text is stored under `content/synopsis` and embedded into the Go binary. Detail pages load it through a same-origin endpoint, avoiding S3 CORS and permission problems. The current snapshot contains 68 non-empty synopsis files and is only about 62 KB. Books without a local synopsis do not render a broken synopsis section.
+Book synopsis text is stored under `static/sinopsis` and embedded into the Go binary. Detail pages load it through a same-origin endpoint, avoiding S3 CORS and permission problems. The current snapshot contains 68 non-empty synopsis files and is only about 62 KB. Books without a local synopsis do not render a broken synopsis section.
 
-Book covers remain on S3 and are lazy-loaded by the browser. Covers are media assets, not application data; keeping them behind S3/CDN avoids making the Go binary and every deployment unnecessarily large. A local image mirror would make sense only if the S3 bucket is being retired, needs stronger availability guarantees, or the site must run fully offline.
+Book covers are served from `static/tapas` on disk and synopsis text from `static/sinopsis` on disk. They are intentionally not embedded, so the binary stays small and RAM usage stays low while images are streamed from disk/Caddy. Populate those directories by copying the downloaded bucket contents there before deploying. The app also works without Caddy by serving those directories directly.
 
 ## Styling note
 
@@ -63,6 +63,10 @@ To build and deploy an update from this directory:
 ```
 
 The script runs tests, rebuilds Tailwind, cross-compiles the Linux binary, uploads it over SSH, atomically installs it, restarts the systemd service, and checks `/healthz`. Override the defaults when needed with `OTERO_DEPLOY_TARGET`, `OTERO_REMOTE_DIR`, or `OTERO_SERVICE`.
+
+## Downloading the S3 bucket
+
+The app now embeds covers and synopsis files from `static/tapas` and `static/sinopsis`. Copy the downloaded bucket contents into `static/` so it contains `static/tapas` and `static/sinopsis` alongside the existing `static/assets`. Review the transfer first with `aws s3 sync s3://otero-ediciones static --dryrun`. After copying them, run `./update.sh` or `./deploy.sh`. Once the bucket is no longer referenced, it can be deleted from AWS.
 
 ## License
 

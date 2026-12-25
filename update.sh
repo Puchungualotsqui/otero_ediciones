@@ -7,13 +7,19 @@ cd "$SCRIPT_DIR"
 REMOTE="${OTERO_DEPLOY_TARGET:-root@64.176.23.126}"
 REMOTE_DIR="${OTERO_REMOTE_DIR:-/opt/oteroediciones}"
 SERVICE="${OTERO_SERVICE:-oteroediciones}"
-REMOTE_TMP="/tmp/otero-ediciones-release-$$"
-LOCAL_BINARY="/tmp/otero-ediciones-release-$$"
+REMOTE_TMP="/tmp/otero-ediciones-release"
+SSH_CTRL="/tmp/otero-ssh-$$"
+SSH_OPT="-o ControlPath=$SSH_CTRL"
 
 cleanup() {
-  rm -f "$LOCAL_BINARY"
+  ssh $SSH_OPT -O exit "$REMOTE" >/dev/null 2>&1 || true
+  rm -f /tmp/otero-ediciones-release
+  rm -f "$SSH_CTRL"*
 }
 trap cleanup EXIT INT TERM
+
+# Open one authenticated SSH connection and reuse it for scp/ssh/tar.
+ssh -M -N -f $SSH_OPT -o ControlPersist=10m "$REMOTE"
 
 echo "==> Running tests"
 go test ./...
@@ -24,29 +30,90 @@ tailwindcss -i styles/input.css -o static/assets/app.css --minify
 
 echo "==> Building Linux release binary"
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
-  go build -trimpath -ldflags="-s -w" -o "$LOCAL_BINARY" .
+  go build -trimpath -ldflags="-s -w" -o /tmp/otero-ediciones-release .
 
 echo "==> Uploading binary to $REMOTE"
-scp "$LOCAL_BINARY" "$REMOTE:$REMOTE_TMP"
+scp $SSH_OPT /tmp/otero-ediciones-release "$REMOTE:/tmp/otero-ediciones-release"
 
-echo "==> Installing and restarting $SERVICE"
-ssh "$REMOTE" "set -eu
-  install -o root -g root -m 0755 '$REMOTE_TMP' '$REMOTE_DIR/otero-ediciones.new'
-  mv '$REMOTE_DIR/otero-ediciones.new' '$REMOTE_DIR/otero-ediciones'
-  rm -f '$REMOTE_TMP'
-  systemctl restart '$SERVICE'
-  systemctl is-active --quiet '$SERVICE'
-  for attempt in 1 2 3 4 5 6 7 8 9 10; do
-    if curl --fail --silent http://127.0.0.1:8091/healthz >/dev/null; then
-      echo "Health check passed on attempt $attempt."
-      exit 0
-    fi
-    sleep 1
-  done
-  echo 'Health check failed after 10 seconds.' >&2
-  systemctl status '$SERVICE' --no-pager || true
-  journalctl -u '$SERVICE' -n 50 --no-pager || true
+echo "==> Syncing static tapas and sinopsis to $REMOTE"
+tar -C static -cf - tapas sinopsis | ssh $SSH_OPT "$REMOTE" "mkdir -p '$REMOTE_DIR/static' && tar -C '$REMOTE_DIR/static' -xf -"
+
+echo "==> Installing binary, updating configs, and restarting $SERVICE"
+ssh $SSH_OPT "$REMOTE" "REMOTE_DIR='$REMOTE_DIR' SERVICE='$SERVICE' bash -s" <<'REMOTE_SCRIPT'
+set -eu
+
+if [ ! -f /tmp/otero-ediciones-release ]; then
+  echo "Remote binary was not found after upload." >&2
   exit 1
-"
+fi
+
+install -o root -g root -m 0755 /tmp/otero-ediciones-release "$REMOTE_DIR/otero-ediciones.new"
+mv "$REMOTE_DIR/otero-ediciones.new" "$REMOTE_DIR/otero-ediciones"
+rm -f /tmp/otero-ediciones-release
+
+if id oteroediciones >/dev/null 2>&1; then
+  chown -R oteroediciones:oteroediciones "$REMOTE_DIR/static" 2>/dev/null || true
+fi
+
+CADDY_FILE="${OTERO_CADDY_FILE:-/etc/caddy/Caddyfile}"
+touch "$CADDY_FILE"
+python3 - "$CADDY_FILE" "$REMOTE_DIR" <<'PY'
+import sys
+path, remote_dir = sys.argv[1], sys.argv[2]
+start = "# BEGIN OTERO EDICIONES (managed)"
+end = "# END OTERO EDICIONES (managed)"
+with open(path) as f:
+    content = f.read()
+lines = content.splitlines(keepends=True)
+out = []
+in_block = False
+for line in lines:
+    if line.strip() == start:
+        in_block = True
+        continue
+    if line.strip() == end:
+        in_block = False
+        continue
+    if not in_block:
+        out.append(line)
+if start not in content and 'oteroediciones.com' in content:
+    print('Existing oteroediciones.com Caddy site found; leaving it unchanged.')
+    sys.exit(0)
+while out and out[-1].strip() == "":
+    out.pop()
+out.append("\n" + start + "\n")
+out.append("oteroediciones.com, www.oteroediciones.com {\n")
+out.append("    handle /tapas/* {\n")
+out.append("        root * " + remote_dir + "/static\n")
+out.append("        file_server\n")
+out.append("    }\n")
+out.append("    reverse_proxy 127.0.0.1:8091\n")
+out.append("}\n")
+out.append(end + "\n")
+with open(path, "w") as f:
+    f.writelines(out)
+PY
+
+if command -v caddy >/dev/null 2>&1; then
+  caddy validate --config "$CADDY_FILE" >/dev/null
+fi
+if systemctl list-unit-files 2>/dev/null | grep -q '^caddy.service'; then
+  systemctl reload caddy
+fi
+
+systemctl restart "$SERVICE"
+systemctl is-active --quiet "$SERVICE"
+for attempt in 1 2 3 4 5 6 7 8 9 10; do
+  if curl --fail --silent http://127.0.0.1:8091/healthz >/dev/null; then
+    echo "Health check passed on attempt $attempt."
+    exit 0
+  fi
+  sleep 1
+done
+echo 'Health check failed after 10 seconds.' >&2
+systemctl status "$SERVICE" --no-pager || true
+journalctl -u "$SERVICE" -n 50 --no-pager || true
+exit 1
+REMOTE_SCRIPT
 
 echo "==> Deployment completed successfully"
