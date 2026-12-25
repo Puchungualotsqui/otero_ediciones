@@ -93,6 +93,8 @@ var translations = map[string]string{
 	"ARTES_PLASTICAS":        "Artes Plásticas",
 	"MUSICA":                 "Música",
 	"VALORES":                "Valores",
+	"CIENCIAS_NATURALES":     "Ciencias Naturales",
+	"QUIMICA":                "Química",
 	"OBRA_LITERARIA":         "Obra literaria",
 	"TEXTO_EDUCATIVO":        "Texto educativo",
 	"ESPANOL":                "Español",
